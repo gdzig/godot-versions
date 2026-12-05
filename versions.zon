@@ -2013,4 +2013,11 @@
     .godot_4_8_0_rc1_windows_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc1/Godot_v4.8-rc1_win32.exe.zip", .hash = "N-V-__8AAFjbIwpsRQF4BirYEqZyWUWq6Ay_4Xoq1v09XRnP" },
     .godot_4_8_0_rc1_windows_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc1/Godot_v4.8-rc1_win64.exe.zip", .hash = "N-V-__8AAABaaQkfMTD0kAShcg9N8XJ7178xr01JYLn5P3Ak" },
     .godot_4_8_0_rc1_windows_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc1/Godot_v4.8-rc1_windows_arm64.exe.zip", .hash = "N-V-__8AADA5fwqITHaPrjPKgA5fWAlI0fppAqhzsxYVByEO" },
+    .godot_4_8_0_rc2_linux_arm = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_linux.arm32.zip", .hash = "N-V-__8AAKiC4Aayoa-FwYuYekRVIg2OfzG8sh4SpeI6nXUA" },
+    .godot_4_8_0_rc2_linux_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_linux.arm64.zip", .hash = "N-V-__8AALCGmwfZEjl-pm7P5aMCXm8_3iS_EGeFlswPY7md" },
+    .godot_4_8_0_rc2_linux_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_linux.x86_32.zip", .hash = "N-V-__8AAPjfpQdcgGgFvvBBGrvAL1WscYzcttjGta4Ayunj" },
+    .godot_4_8_0_rc2_linux_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_linux.x86_64.zip", .hash = "N-V-__8AANBJPwgLC_3BYUYA_yakl60AyAblJow4VT3NleCn" },
+    .godot_4_8_0_rc2_windows_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_win32.exe.zip", .hash = "N-V-__8AAFgbOgrB2XUQ-wuZgqImxxjEbKm2laWJHYKsu7rB" },
+    .godot_4_8_0_rc2_windows_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_win64.exe.zip", .hash = "N-V-__8AAADOfwl-vxjTzINdpOVnpwzOCFfapmWff-EJf5a_" },
+    .godot_4_8_0_rc2_windows_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc2/Godot_v4.8-rc2_windows_arm64.exe.zip", .hash = "N-V-__8AADCDlQrFMMNBE-L7cgWi08G9UMNO8ZINyjarbyP4" },
 }
