@@ -2027,4 +2027,11 @@
     .godot_4_8_0_rc3_windows_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc3/Godot_v4.8-rc3_win32.exe.zip", .hash = "N-V-__8AAFiXQgqE5bHg5wx-JJvLf4JuyQXtHV-H5IDWjRUw" },
     .godot_4_8_0_rc3_windows_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc3/Godot_v4.8-rc3_win64.exe.zip", .hash = "N-V-__8AAABMiAkgmUyO2cKwkZusPPXEAns4MxfuljxefpzY" },
     .godot_4_8_0_rc3_windows_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-rc3/Godot_v4.8-rc3_windows_arm64.exe.zip", .hash = "N-V-__8AADD3nQqhr7zjPeQvvwfQq-foXtMNnq4yA80PPrGD" },
+    .godot_4_8_0_stable_linux_arm = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.arm32.zip", .hash = "N-V-__8AAKzy6AYeAQOEVbWZ21I172BbyBHx0qWMATBSekS7" },
+    .godot_4_8_0_stable_linux_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.arm64.zip", .hash = "N-V-__8AALAGpAcoSIyOeLsye8wNp20ztrewfiaBAr8lXArM" },
+    .godot_4_8_0_stable_linux_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_32.zip", .hash = "N-V-__8AAPhPrgfejMzrKDqHlQ-ON1KLf1bKmn18MNgJZM9_" },
+    .godot_4_8_0_stable_linux_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip", .hash = "N-V-__8AANC5RwiMQ5zE8Dgnl4wtaUabocJTCvpkV9mlr8JQ" },
+    .godot_4_8_0_stable_windows_x86 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win32.exe.zip", .hash = "N-V-__8AAFiXQgoa10X1zfEqnWYylzAVn_OHLjWJZ36mc-lF" },
+    .godot_4_8_0_stable_windows_x86_64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip", .hash = "N-V-__8AAAAeiAkrQmSf8ZJC9VDuhYwR7_aHifDUv7bIHipH" },
+    .godot_4_8_0_stable_windows_aarch64 = .{ .url = "https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_windows_arm64.exe.zip", .hash = "N-V-__8AADADngrYW5fuhH648e_-UfaSOomVH0QcyU9_snmo" },
 }
