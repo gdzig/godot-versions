@@ -54,8 +54,10 @@ By default, constraints match stable releases only. Append a prerelease suffix t
 | Platform | Architectures             |
 | -------- | ------------------------- |
 | Linux    | x86_64, x86, aarch64, arm |
-| macOS    | universal                 |
+| macOS    | x86_64, aarch64           |
 | Windows  | x86_64, x86, aarch64      |
+
+Before 4.8-beta1, both macOS architectures use Godot's universal download.
 
 ## API
 
@@ -75,6 +77,8 @@ Returns a `LazyPath` to a directory containing the generated header files. Heade
 - `extension_api.json` - GDExtension API (with docs for 4.2+)
 - `gdextension_interface.h` - C interface header
 - `gdextension_interface.json` - JSON interface (4.6.0-dev5+ only)
+
+If you only need the headers, pass `b.graph.host` as the target, because this machine must be able to run that Godot.
 
 ```zig
 // From a version constraint
