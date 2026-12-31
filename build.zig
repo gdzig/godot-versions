@@ -240,7 +240,7 @@ pub const Constraint = union(enum) {
 };
 
 const Platform = enum { linux, macos, windows };
-const Arch = enum { x86_64, x86, aarch64, arm, universal };
+const Arch = enum { x86_64, x86, aarch64, arm };
 
 fn targetToPlatformArch(target: std.Target) ?struct {
     platform: Platform,
@@ -253,15 +253,12 @@ fn targetToPlatformArch(target: std.Target) ?struct {
         else => return null,
     };
 
-    const arch: Arch = switch (target.os.tag) {
-        .macos => .universal,
-        else => switch (target.cpu.arch) {
-            .x86_64 => .x86_64,
-            .x86 => .x86,
-            .aarch64 => .aarch64,
-            .arm => .arm,
-            else => return null,
-        },
+    const arch: Arch = switch (target.cpu.arch) {
+        .x86_64 => .x86_64,
+        .x86 => .x86,
+        .aarch64 => .aarch64,
+        .arm => .arm,
+        else => return null,
     };
 
     return .{ .platform = platform, .arch = arch };
@@ -281,7 +278,6 @@ fn archToString(arch: Arch) []const u8 {
         .x86 => "x86",
         .aarch64 => "aarch64",
         .arm => "arm",
-        .universal => "universal",
     };
 }
 
@@ -357,7 +353,8 @@ fn findMatchingVersion(
 
         // Check platform/arch match
         if (!std.mem.eql(u8, parsed.platform, platform_str)) continue;
-        if (!std.mem.eql(u8, parsed.arch, arch_str)) continue;
+        // A universal macOS build runs on both Apple silicon and Intel.
+        if (!std.mem.eql(u8, parsed.arch, arch_str) and !std.mem.eql(u8, parsed.arch, "universal")) continue;
 
         // Check version constraint
         if (!constraint.matches(parsed.version)) continue;
@@ -944,6 +941,22 @@ test "findMatchingVersion finds specific version" {
     try std.testing.expectEqual(@as(u8, 3), match.version.major);
     try std.testing.expectEqual(@as(u8, 5), match.version.minor);
     try std.testing.expectEqual(@as(u8, 1), match.version.patch);
+}
+
+test "findMatchingVersion finds separate macOS downloads" {
+    const constraint = Constraint.parse("4.8.0").?;
+    const arm = findMatchingVersion(constraint, "macos", "aarch64").?;
+    try std.testing.expectEqualStrings("godot_4_8_0_stable_macos_aarch64", arm.name);
+    const intel = findMatchingVersion(constraint, "macos", "x86_64").?;
+    try std.testing.expectEqualStrings("godot_4_8_0_stable_macos_x86_64", intel.name);
+}
+
+test "findMatchingVersion finds universal macOS downloads" {
+    const constraint = Constraint.parse("4.7.2").?;
+    for ([_][]const u8{ "aarch64", "x86_64" }) |arch| {
+        const match = findMatchingVersion(constraint, "macos", arch).?;
+        try std.testing.expectEqualStrings("godot_4_7_2_stable_macos_universal", match.name);
+    }
 }
 
 // ============================================================================

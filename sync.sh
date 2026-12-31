@@ -155,6 +155,8 @@ done < <(echo "$releases" | jq -r '
   elif .name | test("_linux\\.arm64\\.zip$") then . + {platform: "linux", arch: "aarch64"}
   elif .name | test("_linux\\.arm32\\.zip$") then . + {platform: "linux", arch: "arm"}
   elif .name | test("_macos\\.universal\\.zip$") then . + {platform: "macos", arch: "universal"}
+  elif .name | test("_macos\\.arm64\\.zip$") then . + {platform: "macos", arch: "aarch64"}
+  elif .name | test("_macos\\.x86_64\\.zip$") then . + {platform: "macos", arch: "x86_64"}
   elif .name | test("_win64\\.exe\\.zip$") then . + {platform: "windows", arch: "x86_64"}
   elif .name | test("_win32\\.exe\\.zip$") then . + {platform: "windows", arch: "x86"}
   elif .name | test("_windows_arm64\\.exe\\.zip$") then . + {platform: "windows", arch: "aarch64"}
