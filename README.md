@@ -95,6 +95,10 @@ const custom_dir = godot.headers(b, target, .{ .exe = custom_godot });
 
 Returns the extracted release directory if you need access to other files in the archive.
 
+## Caching
+
+Godot archives are kept in Zig's global cache. Once an archive is there, later builds use it without downloading it again, so they also work offline.
+
 ## CLI
 
 When used as the root package, you can fetch and run Godot directly:
