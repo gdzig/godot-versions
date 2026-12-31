@@ -88,8 +88,7 @@ fn fetch(arena: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.Map
 
 const CachedPackage = enum { usable, missing, damaged };
 
-/// Check a cached package against its gzip checksum. `std.compress.flate`
-/// parses the checksum but leaves comparing it to the caller.
+/// Find the cached package and check that it is intact. Being unable to read it is fatal.
 fn checkCached(io: Io, tarball_path: []const u8) !CachedPackage {
     const tarball = Dir.cwd().openFile(io, tarball_path, .{}) catch |err| switch (err) {
         error.FileNotFound => return .missing,
@@ -99,27 +98,43 @@ fn checkCached(io: Io, tarball_path: []const u8) !CachedPackage {
 
     var file_buf: [64 * 1024]u8 = undefined;
     var file_reader = tarball.reader(io, &file_buf);
-    var window: [std.compress.flate.max_window_len]u8 = undefined;
-    var decompress: std.compress.flate.Decompress = .init(&file_reader.interface, .gzip, &window);
-    var hash_buf: [64 * 1024]u8 = undefined;
-    var hashing: Io.Writer.Hashing(std.hash.Crc32) = .initHasher(.init(), &hash_buf);
-
-    const size = decompress.reader.streamRemaining(&hashing.writer) catch |err| switch (err) {
-        error.ReadFailed => {
-            // A failing disk is not a damaged archive.
-            if (file_reader.err) |e| {
-                std.process.fatal("unable to read cached package '{s}': {t}", .{ tarball_path, e });
-            }
-            return .damaged;
-        },
-        error.WriteFailed => unreachable, // hashing never fails
+    verifyGzip(&file_reader.interface) catch {
+        // A failing disk is not a damaged archive.
+        if (file_reader.err) |err| {
+            std.process.fatal("unable to read cached package '{s}': {t}", .{ tarball_path, err });
+        }
+        return .damaged;
     };
-    try hashing.writer.flush();
-
-    const footer = decompress.container_metadata.gzip;
-    const matches = footer.crc == hashing.hasher.final() and footer.count == @as(u32, @truncate(size));
-    return if (matches) .usable else .damaged;
+    return .usable;
 }
+
+/// Compare a gzip file's contents with the checksum and size in its footer.
+/// `std.compress.flate` parses the footer but leaves comparing it to the caller.
+fn verifyGzip(compressed: *Io.Reader) !void {
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var decompress: std.compress.flate.Decompress = .init(compressed, .gzip, &window);
+    const actual: GzipFooter = try .fromContents(&decompress.reader);
+
+    // Only filled in once the contents have been read to the end.
+    const stored = decompress.container_metadata.gzip;
+    if (actual.crc != stored.crc) return error.WrongGzipChecksum;
+    if (actual.size != stored.count) return error.WrongGzipSize;
+}
+
+const GzipFooter = struct {
+    crc: u32,
+    /// Uncompressed size, modulo 4 GiB.
+    size: u32,
+
+    /// Read uncompressed `contents` to the end and compute the footer they should have.
+    fn fromContents(contents: *Io.Reader) !GzipFooter {
+        var buf: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.hash.Crc32) = .initHasher(.init(), &buf);
+        const size = try contents.streamRemaining(&hashing.writer);
+        try hashing.writer.flush();
+        return .{ .crc = hashing.hasher.final(), .size = @truncate(size) };
+    }
+};
 
 /// Download the archive into the global cache with `zig fetch`, which has TLS
 /// support and stores the package as `p/<hash>.tar.gz`.
@@ -341,18 +356,13 @@ fn hasJsonInterface(version: ParsedVersion) bool {
     return version.patch > 0;
 }
 
-fn expectCached(io: Io, dir: Dir, expected: CachedPackage, data: []const u8) !void {
-    try dir.writeFile(io, .{ .sub_path = "package.tar.gz", .data = data });
-    try std.testing.expectEqual(expected, try checkCachedIn(io, dir));
-}
+/// A gzip file holding "Godot" in one stored block, with its CRC-32 and size.
+const test_gzip = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" ++ "\x01\x05\x00\xfa\xff" ++ "Godot" ++
+    std.mem.toBytes(std.mem.nativeToLittle(u32, std.hash.Crc32.hash("Godot"))) ++ "\x05\x00\x00\x00";
 
-fn checkCachedIn(io: Io, dir: Dir) !CachedPackage {
-    const allocator = std.testing.allocator;
-    const dir_path = try dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(dir_path);
-    const path = try Dir.path.join(allocator, &.{ dir_path, "package.tar.gz" });
-    defer allocator.free(path);
-    return checkCached(io, path);
+fn testVerifyGzip(data: []const u8) !void {
+    var reader: Io.Reader = .fixed(data);
+    return verifyGzip(&reader);
 }
 
 test parseVersionString {
@@ -365,28 +375,35 @@ test parseVersionString {
     try std.testing.expect(!shouldUseDocs(parseVersionString("4.1.3.stable.official")));
 }
 
-test checkCached {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // A stored gzip block holding "Godot", with its CRC-32 and size.
-    const good = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" ++ "\x01\x05\x00\xfa\xff" ++ "Godot" ++
-        std.mem.toBytes(std.mem.nativeToLittle(u32, std.hash.Crc32.hash("Godot"))) ++ "\x05\x00\x00\x00";
-    var wrong_content = good.*;
+test verifyGzip {
+    var wrong_content = test_gzip.*;
     wrong_content[15] = 'g';
-    var wrong_size = good.*;
+    var wrong_size = test_gzip.*;
     wrong_size[wrong_size.len - 1] = 1;
 
-    try expectCached(io, tmp.dir, .usable, good);
-    try expectCached(io, tmp.dir, .damaged, "");
-    try expectCached(io, tmp.dir, .damaged, good[0..17]);
-    try expectCached(io, tmp.dir, .damaged, good[0 .. good.len - 8]);
-    try expectCached(io, tmp.dir, .damaged, &wrong_content);
-    try expectCached(io, tmp.dir, .damaged, &wrong_size);
+    try testVerifyGzip(test_gzip);
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(""));
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(test_gzip[0..17]));
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(test_gzip[0 .. test_gzip.len - 8]));
+    try std.testing.expectError(error.WrongGzipChecksum, testVerifyGzip(&wrong_content));
+    try std.testing.expectError(error.WrongGzipSize, testVerifyGzip(&wrong_size));
+}
 
-    try tmp.dir.deleteFile(io, "package.tar.gz");
-    try std.testing.expectEqual(.missing, try checkCachedIn(io, tmp.dir));
+test checkCached {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(dir_path);
+    const path = try Dir.path.join(allocator, &.{ dir_path, "package.tar.gz" });
+    defer allocator.free(path);
+
+    try std.testing.expectEqual(.missing, try checkCached(io, path));
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.tar.gz", .data = test_gzip });
+    try std.testing.expectEqual(.usable, try checkCached(io, path));
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.tar.gz", .data = test_gzip[0..17] });
+    try std.testing.expectEqual(.damaged, try checkCached(io, path));
 }
 
 test "placeExecutable accepts both macOS layouts" {
