@@ -50,26 +50,22 @@ const FetchOptions = struct {
 };
 
 fn fetch(arena: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.Map, opts: FetchOptions) !void {
-    // Use `zig fetch` to download the archive: it has TLS support and stores
-    // the package as a tarball in the global cache.
-    var env = try environ_map.clone(arena);
-    try env.put("ZIG_GLOBAL_CACHE_DIR", opts.global_cache_dir);
-
-    const result = try std.process.run(arena, io, .{
-        .argv = &.{ opts.zig_exe, "fetch", opts.url },
-        .environ_map = &env,
-    });
-    if (!result.term.success()) {
-        std.process.fatal("'zig fetch {s}' failed:\n{s}", .{ opts.url, result.stderr });
-    }
-
-    const pkg_hash = std.mem.trim(u8, result.stdout, "\n\r ");
-    if (!std.mem.eql(u8, pkg_hash, opts.expected_hash)) {
-        std.process.fatal("hash mismatch for '{s}': expected '{s}', got '{s}'", .{ opts.url, opts.expected_hash, pkg_hash });
+    const tarball_name = try std.fmt.allocPrint(arena, "{s}.tar.gz", .{opts.expected_hash});
+    const tarball_path = try Dir.path.join(arena, &.{ opts.global_cache_dir, "p", tarball_name });
+    switch (try checkCached(io, tarball_path)) {
+        .usable => {},
+        .missing => try download(arena, io, environ_map, opts),
+        .damaged => {
+            std.log.warn("cached package '{s}' is damaged, downloading it again", .{tarball_path});
+            try download(arena, io, environ_map, opts);
+            // `zig fetch` only warns when it can't write the cached package.
+            if (try checkCached(io, tarball_path) != .usable) {
+                std.process.fatal("unable to replace damaged package '{s}'", .{tarball_path});
+            }
+        },
     }
 
     // Extract <global_cache>/p/<hash>.tar.gz into the output directory.
-    const tarball_path = try Dir.path.join(arena, &.{ opts.global_cache_dir, "p", try std.fmt.allocPrint(arena, "{s}.tar.gz", .{pkg_hash}) });
     const tarball = Dir.cwd().openFile(io, tarball_path, .{}) catch |err| {
         std.process.fatal("unable to open fetched package '{s}': {t}", .{ tarball_path, err });
     };
@@ -88,6 +84,107 @@ fn fetch(arena: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.Map
     };
 
     try placeExecutable(arena, io, out_dir, opts.exe_name);
+}
+
+const CachedPackage = enum { usable, missing, damaged };
+
+/// Find the cached package and check that it is intact. Being unable to read it is fatal.
+fn checkCached(io: Io, tarball_path: []const u8) !CachedPackage {
+    const tarball = Dir.cwd().openFile(io, tarball_path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return .missing,
+        else => |e| std.process.fatal("unable to open cached package '{s}': {t}", .{ tarball_path, e }),
+    };
+    defer tarball.close(io);
+
+    var file_buf: [64 * 1024]u8 = undefined;
+    var file_reader = tarball.reader(io, &file_buf);
+    verifyGzip(&file_reader.interface) catch {
+        // A failing disk is not a damaged archive.
+        if (file_reader.err) |err| {
+            std.process.fatal("unable to read cached package '{s}': {t}", .{ tarball_path, err });
+        }
+        return .damaged;
+    };
+    return .usable;
+}
+
+/// Compare a gzip file's contents with the checksum and size in its footer.
+/// `std.compress.flate` parses the footer but leaves comparing it to the caller.
+fn verifyGzip(compressed: *Io.Reader) !void {
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var decompress: std.compress.flate.Decompress = .init(compressed, .gzip, &window);
+    const actual: GzipFooter = try .fromContents(&decompress.reader);
+
+    // Only filled in once the contents have been read to the end.
+    const stored = decompress.container_metadata.gzip;
+    if (actual.crc != stored.crc) return error.WrongGzipChecksum;
+    if (actual.size != stored.count) return error.WrongGzipSize;
+}
+
+const GzipFooter = struct {
+    crc: u32,
+    /// Uncompressed size, modulo 4 GiB.
+    size: u32,
+
+    /// Read uncompressed `contents` to the end and compute the footer they should have.
+    fn fromContents(contents: *Io.Reader) !GzipFooter {
+        var buf: [64 * 1024]u8 = undefined;
+        var hashing: Io.Writer.Hashing(std.hash.Crc32) = .initHasher(.init(), &buf);
+        const size = try contents.streamRemaining(&hashing.writer);
+        try hashing.writer.flush();
+        return .{ .crc = hashing.hasher.final(), .size = @truncate(size) };
+    }
+};
+
+/// Download the archive into the global cache with `zig fetch`, which has TLS
+/// support and stores the package as `p/<hash>.tar.gz`.
+///
+/// A plain `zig fetch <url>` leaves an unpacked copy in the global cache's
+/// `tmp` directory every time. With `--save` it unpacks into `--pkg-dir`
+/// instead, so run it in a throwaway project that can be deleted afterwards.
+fn download(arena: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.Map, opts: FetchOptions) !void {
+    // The child runs in another directory, so its paths must be absolute.
+    const cwd = Dir.cwd();
+    const zig_exe = try cwd.realPathFileAlloc(io, opts.zig_exe, arena);
+    var env = try environ_map.clone(arena);
+    try env.put("ZIG_GLOBAL_CACHE_DIR", try cwd.realPathFileAlloc(io, opts.global_cache_dir, arena));
+
+    const work_path = try Dir.path.join(arena, &.{ opts.out_dir, "fetch" });
+    try cwd.deleteTree(io, work_path); // an interrupted run leaves one behind
+    var work_dir = try cwd.createDirPathOpen(io, work_path, .{});
+    // `--save` edits the nearest project. Without this file, that is the user's.
+    try work_dir.writeFile(io, .{ .sub_path = "build.zig", .data = "" });
+
+    const result = try std.process.run(arena, io, .{
+        .argv = &.{ zig_exe, "fetch", "--save=godot", "--pkg-dir", "pkg", opts.url },
+        .environ_map = &env,
+        .cwd = .{ .dir = work_dir },
+    });
+    const fetched_hash = if (result.term.success()) try findFetchedHash(arena, io, work_dir) else null;
+    work_dir.close(io);
+    cwd.deleteTree(io, work_path) catch |err| {
+        std.log.warn("unable to delete '{s}': {t}", .{ work_path, err });
+    };
+
+    if (!result.term.success()) {
+        std.process.fatal("'zig fetch {s}' failed:\n{s}", .{ opts.url, result.stderr });
+    }
+    const hash = fetched_hash orelse std.process.fatal("'zig fetch {s}' stored no package", .{opts.url});
+    if (!std.mem.eql(u8, hash, opts.expected_hash)) {
+        std.process.fatal(
+            "hash mismatch for '{s}': expected '{s}', got '{s}'",
+            .{ opts.url, opts.expected_hash, hash },
+        );
+    }
+}
+
+/// `zig fetch --save` doesn't print the hash, but names the unpacked package after it.
+fn findFetchedHash(arena: std.mem.Allocator, io: Io, work_dir: Dir) !?[]const u8 {
+    var pkg_dir = try work_dir.openDir(io, "pkg", .{ .iterate = true });
+    defer pkg_dir.close(io);
+    var iter = pkg_dir.iterate();
+    const entry = try iter.next(io) orelse return null;
+    return try arena.dupe(u8, entry.name);
 }
 
 /// Ensure the Godot executable is available at `exe_name` within `dir`.
@@ -259,6 +356,15 @@ fn hasJsonInterface(version: ParsedVersion) bool {
     return version.patch > 0;
 }
 
+/// A gzip file holding "Godot" in one stored block, with its CRC-32 and size.
+const test_gzip = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" ++ "\x01\x05\x00\xfa\xff" ++ "Godot" ++
+    std.mem.toBytes(std.mem.nativeToLittle(u32, std.hash.Crc32.hash("Godot"))) ++ "\x05\x00\x00\x00";
+
+fn testVerifyGzip(data: []const u8) !void {
+    var reader: Io.Reader = .fixed(data);
+    return verifyGzip(&reader);
+}
+
 test parseVersionString {
     const v = parseVersionString("4.6.beta2.official.abc123");
     try std.testing.expectEqual(@as(u8, 4), v.major);
@@ -267,6 +373,52 @@ test parseVersionString {
     try std.testing.expect(hasJsonInterface(v));
     try std.testing.expect(!hasJsonInterface(parseVersionString("4.5.1.stable.official")));
     try std.testing.expect(!shouldUseDocs(parseVersionString("4.1.3.stable.official")));
+}
+
+test verifyGzip {
+    var wrong_content = test_gzip.*;
+    wrong_content[15] = 'g';
+    var wrong_size = test_gzip.*;
+    wrong_size[wrong_size.len - 1] = 1;
+
+    try testVerifyGzip(test_gzip);
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(""));
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(test_gzip[0..17]));
+    try std.testing.expectError(error.ReadFailed, testVerifyGzip(test_gzip[0 .. test_gzip.len - 8]));
+    try std.testing.expectError(error.WrongGzipChecksum, testVerifyGzip(&wrong_content));
+    try std.testing.expectError(error.WrongGzipSize, testVerifyGzip(&wrong_size));
+}
+
+test checkCached {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(dir_path);
+    const path = try Dir.path.join(allocator, &.{ dir_path, "package.tar.gz" });
+    defer allocator.free(path);
+
+    try std.testing.expectEqual(.missing, try checkCached(io, path));
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.tar.gz", .data = test_gzip });
+    try std.testing.expectEqual(.usable, try checkCached(io, path));
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.tar.gz", .data = test_gzip[0..17] });
+    try std.testing.expectEqual(.damaged, try checkCached(io, path));
+}
+
+test "placeExecutable accepts both macOS layouts" {
+    const io = std.testing.io;
+    // Plain `zig fetch` caches the bundle as `Godot.app/Contents`, `zig fetch --save` as `Contents`.
+    for ([_][]const u8{ "Godot.app/Contents/MacOS", "Contents/MacOS" }) |exe_dir| {
+        var tmp = std.testing.tmpDir(.{ .iterate = true });
+        defer tmp.cleanup();
+        var dir = try tmp.dir.createDirPathOpen(io, exe_dir, .{});
+        defer dir.close(io);
+        try dir.writeFile(io, .{ .sub_path = "Godot", .data = "" });
+
+        try placeExecutable(std.testing.allocator, io, tmp.dir, "Godot.app/Contents/MacOS/Godot");
+        try tmp.dir.access(io, "Godot.app/Contents/MacOS/Godot", .{});
+    }
 }
 
 const std = @import("std");
