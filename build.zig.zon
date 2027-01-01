@@ -3,6 +3,7 @@
     .version = "0.0.0",
     .fingerprint = 0x74a61aa4da2dab35,
     .paths = .{
+        "build/compat.zig",
         "build.zig",
         "build.zig.zon",
         "tools",

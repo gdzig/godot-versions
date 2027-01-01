@@ -136,6 +136,19 @@ const GzipFooter = struct {
     }
 };
 
+const CommandOutcome = enum {
+    success,
+    nonzero_exit,
+    abnormal_termination,
+
+    fn fromTerm(term: std.process.Child.Term) CommandOutcome {
+        return switch (term) {
+            .exited => |code| if (code == 0) .success else .nonzero_exit,
+            .signal, .stopped, .unknown => .abnormal_termination,
+        };
+    }
+};
+
 /// Download the archive into the global cache with `zig fetch`, which has TLS
 /// support and stores the package as `p/<hash>.tar.gz`.
 ///
@@ -160,13 +173,15 @@ fn download(arena: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.
         .environ_map = &env,
         .cwd = .{ .dir = work_dir },
     });
-    const fetched_hash = if (result.term.success()) try findFetchedHash(arena, io, work_dir) else null;
+    const outcome = CommandOutcome.fromTerm(result.term);
+    const fetched_hash = if (outcome == .success) try findFetchedHash(arena, io, work_dir) else null;
+
     work_dir.close(io);
     cwd.deleteTree(io, work_path) catch |err| {
         std.log.warn("unable to delete '{s}': {t}", .{ work_path, err });
     };
 
-    if (!result.term.success()) {
+    if (outcome != .success) {
         std.process.fatal("'zig fetch {s}' failed:\n{s}", .{ opts.url, result.stderr });
     }
     const hash = fetched_hash orelse std.process.fatal("'zig fetch {s}' stored no package", .{opts.url});
@@ -269,8 +284,8 @@ fn headers(
         .argv = argv.items,
         .cwd = .{ .dir = out_dir },
     });
-    if (!result.term.success()) {
-        std.process.fatal("Godot exited with non-zero status:\n{s}", .{result.stderr});
+    if (CommandOutcome.fromTerm(result.term) != .success) {
+        std.process.fatal("Godot {f}:\n{s}", .{ result.term, result.stderr });
     }
 }
 
@@ -279,8 +294,8 @@ fn runGodotVersion(arena: std.mem.Allocator, io: Io, godot_exe: []const u8) ![]c
         .argv = &.{ godot_exe, "--version" },
         .stdout_limit = .limited(4096),
     });
-    if (!result.term.success()) {
-        std.process.fatal("Godot --version exited with non-zero status:\n{s}", .{result.stderr});
+    if (CommandOutcome.fromTerm(result.term) != .success) {
+        std.process.fatal("Godot --version {f}:\n{s}", .{ result.term, result.stderr });
     }
     const first_line = std.mem.sliceTo(result.stdout, '\n');
     return std.mem.trim(u8, first_line, "\r ");
@@ -363,6 +378,12 @@ const test_gzip = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03" ++ "\x01\x05\x00\xf
 fn testVerifyGzip(data: []const u8) !void {
     var reader: Io.Reader = .fixed(data);
     return verifyGzip(&reader);
+}
+
+test "command outcomes distinguish nonzero exits from abnormal termination" {
+    try std.testing.expectEqual(.success, CommandOutcome.fromTerm(.{ .exited = 0 }));
+    try std.testing.expectEqual(.nonzero_exit, CommandOutcome.fromTerm(.{ .exited = 1 }));
+    try std.testing.expectEqual(.abnormal_termination, CommandOutcome.fromTerm(.{ .unknown = 0 }));
 }
 
 test parseVersionString {
