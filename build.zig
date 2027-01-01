@@ -12,7 +12,7 @@ pub fn build(b: *std.Build) void {
     });
     b.addNamedLazyPath("godot_tool", tool.getEmittedBin());
 
-    if (!isRootPackage()) return;
+    if (package_role == .dependency) return;
 
     const target = b.standardTargetOptions(.{});
     const version = b.option([]const u8, "version", "Godot version constraint (default: latest)") orelse "latest";
@@ -493,20 +493,18 @@ fn executableWithVersion(
     return .{ .exe = fetched.exe, .version = match.version };
 }
 
-/// Whether this package's build.zig is the one `zig build` was invoked on.
-fn isRootPackage() bool {
-    return !@hasDecl(root, "root") or root.root == @This();
-}
+/// The root package installs Godot. A dependency only provides the helper.
+const package_role: compat.PackageRole = if (!@hasDecl(root, "root") or root.root == @This())
+    .root
+else
+    .dependency;
 
 /// Create a Run step for the helper tool (see `tools/godot_tool.zig`).
 ///
 /// The public helpers receive the consumer's `*std.Build`, so the tool is
 /// looked up on this package's own builder.
 fn addGodotToolRun(b: *std.Build, name: []const u8) *std.Build.Step.Run {
-    const tool = if (isRootPackage())
-        b.named_lazy_paths.get("godot_tool").?
-    else
-        b.dependencyFromBuildZig(@This(), .{}).namedLazyPath("godot_tool");
+    const tool = compat.godotTool(b, @This(), package_role);
     const run = b.addRunFile(tool);
     run.setName(name);
     run.rename_step_with_output_arg = false;
@@ -1030,4 +1028,5 @@ const std = @import("std");
 
 const root = @import("root");
 
+const compat = @import("build/compat.zig");
 const versions = @import("versions.zon");
